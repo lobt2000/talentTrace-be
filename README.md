@@ -1,9 +1,8 @@
-# TalentTrace API
+# TalentTrace: server
 
-REST API for TalentTrace, a small hiring and staff-performance app. The web
-client lives in [talentTrace-fe](https://github.com/lobt2000/talentTrace-fe).
+API for TalentTrace, an HR platform for managing candidates and employees.
 
-Built with Express 5, MongoDB (Mongoose 9) and JWT authentication.
+**Stack:** Node.js, Express 5, MongoDB (Mongoose 9), JWT. Client: [talentTrace-fe](https://github.com/lobt2000/talentTrace-fe)
 
 ## Getting started
 
