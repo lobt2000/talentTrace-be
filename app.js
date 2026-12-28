@@ -10,8 +10,11 @@ const AppError = require('./utils/appErrorClass')
 const authRouter = require('./routers/authRoutes')
 const initRouter = require('./routers/initRoutes')
 const managersRouter = require('./routers/managersRoutes')
-const companyRoutes = require('./routers/companyRoutes')
-const employeesRoutes = require('./routers/employeesRoutes')
+const companyRouter = require('./routers/companyRoutes')
+const employeesRouter = require('./routers/employeesRoutes')
+const vacanciesRouter = require('./routers/vacanciesRoutes')
+const optionsRouter = require('./routers/optionsRoutes')
+const candidateRouter = require('./routers/candidatesRoutes')
 
 // const hpp = require('hpp');
 
@@ -36,7 +39,7 @@ app.use(helmet())
 // Readinfg data from a body to req.body
 app.use(
     express.json({
-        limit: '10kb',
+        limit: '100mb',
     })
 )
 
@@ -68,8 +71,11 @@ app.use((req, res, next) => {
 app.use('/api/v1/', authRouter)
 app.use('/api/v1/users', initRouter)
 app.use('/api/v1/managers', managersRouter)
-app.use('/api/v1/company', companyRoutes)
-app.use('/api/v1/employees', employeesRoutes)
+app.use('/api/v1/company', companyRouter)
+app.use('/api/v1/employees', employeesRouter)
+app.use('/api/v1/vacancies', vacanciesRouter)
+app.use('/api/v1/options', optionsRouter)
+app.use('/api/v1/candidates', candidateRouter)
 
 app.all('*', (req, res, next) => {
     next(
