@@ -1,15 +1,13 @@
 const express = require('express')
-const notifficationController = require('../controllers/notifficationController')
-const { protect } = require('../controllers/authController')
+const notiffications = require('../controllers/notifficationController')
+const { restrictTo } = require('../middleware/auth')
 
 const router = express.Router()
 
 router
     .route('/notiffications')
-    .get(protect, notifficationController.getCompanyNotiffications)
-
-router
-    .route('/notiffications')
-    .post(protect, notifficationController.declineNotiffication)
+    .all(restrictTo('company'))
+    .get(notiffications.getCompanyNotiffications)
+    .post(notiffications.declineNotiffication)
 
 module.exports = router

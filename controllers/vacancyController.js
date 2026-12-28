@@ -1,106 +1,132 @@
-const Vacancy = require('../models/vacanciesModal')
+const Vacancy = require('../models/vacancyModel')
+const Candidate = require('../models/candidateModel')
+const User = require('../models/userModel')
 const AppError = require('../utils/appErrorClass')
-const catchAsync = require('../utils/catchAsync')
-const factory = require('../utils/handlerFactory')
+const { sendData, pick, toIds } = require('../utils/request')
+const {
+    isCompany,
+    companyOf,
+    scope,
+    orNotFound,
+    assertOwned,
+} = require('../utils/tenant')
 
-// eslint-disable-next-line no-unused-vars
-exports.getAllVacancies = catchAsync(async (req, res, next) => {
-    const vacancies = (
-        await Vacancy.find({}).populate({
-            path: 'candidates',
-            select: {
-                icon: 1,
-            },
-        })
-    ).filter((el) => el.managers.some((item) => item.id === req.user.id))
-    factory.sendRequest(res, vacancies, 200)
-})
+const EDITABLE_KEYS = [
+    'range',
+    'quota',
+    'expirience',
+    'jobType',
+    'salary',
+    'location',
+    'skill',
+    'name',
+    'description',
+    'hiring_manger',
+    'bgIcon',
+]
 
-// eslint-disable-next-line no-unused-vars
-exports.getVacancyById = catchAsync(async (req, res, next) => {
-    const vacancy = await Vacancy.findById(req.params.id).select({
-        candidates: 0,
+const findVacancy = async (req, id) =>
+    orNotFound(await Vacancy.findOne(scope(req, { _id: id })))
+
+/** Only the hiring team and the company itself may change a vacancy. */
+const findEditableVacancy = async (req, id) => {
+    const vacancy = await findVacancy(req, id)
+    if (!isCompany(req.user) && !vacancy.managers.includes(req.user._id))
+        throw new AppError('You are not in the hiring team', 403)
+    return vacancy
+}
+exports.findEditableVacancy = findEditableVacancy
+
+exports.getAllVacancies = async (req, res) =>
+    sendData(
+        res,
+        await Vacancy.find(
+            scope(req, !isCompany(req.user) && { managers: req.user._id })
+        ).populate(['managers', { path: 'candidates', select: 'icon' }])
+    )
+
+exports.getVacancyById = async (req, res) => {
+    const vacancy = await Vacancy.findOne(scope(req, { _id: req.params.id }))
+        .select('-candidates')
+        .populate('managers')
+    sendData(res, orNotFound(vacancy))
+}
+
+exports.createVacancy = async (req, res) => {
+    const vacancy = await Vacancy.create({
+        ...pick(req.body, EDITABLE_KEYS),
+        managers: await assertOwned(User, toIds(req.body.managers ?? []), req),
+        companyEmail: companyOf(req.user),
     })
+    sendData(res, { id: vacancy.id }, 201)
+}
 
-    if (!vacancy) {
-        return next(new AppError('No document found with that ID', 404))
-    }
+/** Keeps `candidate.vacanciesIds` in step with `vacancy.candidates`. */
+const replaceCandidates = async (vacancy, ids) => {
+    const before = vacancy.candidates.map(String)
+    vacancy.candidates = ids
+    await Candidate.updateMany(
+        { _id: { $in: before.filter((id) => !ids.includes(id)) } },
+        { $pull: { vacanciesIds: vacancy._id } }
+    )
+    await Candidate.updateMany(
+        { _id: { $in: ids } },
+        { $addToSet: { vacanciesIds: vacancy._id } }
+    )
+}
 
-    factory.sendRequest(res, vacancy, 200)
-})
-
-// eslint-disable-next-line no-unused-vars
-exports.createVacancy = catchAsync(async (req, res, next) => {
-    const newVacancy = await Vacancy.create({
-        ...req.body,
-    })
-    factory.sendRequest(res, { id: newVacancy.id }, 201)
-})
-
-exports.deleteVacancy = factory.deleteOne(Vacancy)
-
-exports.updateVacancy = catchAsync(async (req, res, next) => {
-    const body = {
-        ...req.body,
-    }
-    const vacancy = await Vacancy.findByIdAndUpdate(req.params.id, body, {
-        new: true,
-        runValidators: true,
-    })
-
-    if (!vacancy) {
-        return next(new AppError('No document found with that ID', 404))
-    }
-
-    factory.sendRequest(res, { id: vacancy.id }, 200)
-})
-
-exports.getAllVacancyCandidates = catchAsync(async (req, res, next) => {
-    const vacancy = await Vacancy.findById(req.params.id).populate({
-        path: 'candidates',
-        select: {
-            _id: 1,
-            name: 1,
-            id: 1,
-            stages: 1,
-        },
-    })
-
-    if (!vacancy) {
-        return next(new AppError('No document found with that ID', 404))
-    }
-
-    const candidates = vacancy.candidates.map((el) => {
-        return {
-            name: el.name,
-            id: el.id,
-            stages: el.stages
-                .map((res) => ({
-                    name: res.name,
-                    id: res.id,
-                    vacancyId: res.vacancyId,
-                    scores: res.scores,
-                }))
-                .filter((res) => res.vacancyId === req.params.id),
-        }
-    })
-    factory.sendRequest(res, candidates, 200)
-})
-
-// eslint-disable-next-line no-unused-vars
-exports.getHiringTeam = catchAsync(async (req, res, next) => {
-    const hiring_manger = await Vacancy.findById(req.params.id).select({
-        managers: 1,
-    })
-    factory.sendRequest(res, hiring_manger.managers, 200)
-})
-
-exports.restrictToManager = catchAsync(async (req, res, next) => {
-    const vacancy = await Vacancy.findById(req.params.id)
-    if (!vacancy.managers.includes(req.user.id)) {
-        return next(
-            new AppError('You dont have permission to perform this action', 403)
+exports.updateVacancy = async (req, res) => {
+    const vacancy = await findEditableVacancy(req, req.params.id)
+    vacancy.set(pick(req.body, EDITABLE_KEYS))
+    if (req.body.managers)
+        vacancy.managers = await assertOwned(
+            User,
+            toIds(req.body.managers),
+            req
         )
-    }
-    next()
-})
+    const candidates =
+        req.body.candidates &&
+        (await assertOwned(Candidate, toIds(req.body.candidates), req))
+    await vacancy.validate()
+    if (candidates) await replaceCandidates(vacancy, candidates)
+    await vacancy.save()
+    sendData(res, { id: vacancy.id })
+}
+
+exports.deleteVacancy = async (req, res) => {
+    const vacancy = await findEditableVacancy(req, req.params.id)
+    await Candidate.updateMany(scope(req), {
+        $pull: { vacanciesIds: vacancy._id },
+    })
+    await vacancy.deleteOne()
+    res.status(204).end()
+}
+
+exports.getAllVacancyCandidates = async (req, res) => {
+    const vacancy = await findVacancy(req, req.params.id)
+    await vacancy.populate({ path: 'candidates', select: 'name id stages' })
+    sendData(
+        res,
+        vacancy.candidates.map(({ name, id, stages }) => ({
+            name,
+            id,
+            stages: stages
+                .filter((stage) => stage.vacancyId === vacancy.id)
+                .map((stage) =>
+                    pick(stage, [
+                        'name',
+                        'id',
+                        'vacancyId',
+                        'scores',
+                        'averageScore',
+                    ])
+                ),
+        }))
+    )
+}
+
+exports.getHiringTeam = async (req, res) => {
+    const vacancy = await findVacancy(req, req.params.id)
+    await vacancy.populate('managers')
+    sendData(res, vacancy.managers)
+}

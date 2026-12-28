@@ -1,90 +1,49 @@
 const mongoose = require('mongoose')
-const validators = require('validator')
+const { activeOnly, stringId, companyScoped } = require('./plugins')
+const { email } = require('./personFields')
 
-const candidatesSchema = new mongoose.Schema({
-    id: {
-        type: String,
-    },
-    firstName: {
-        type: String,
-        require: [true, 'Please provide a name of the stage'],
-    },
-    surName: {
-        type: String,
-        require: [true, 'Please provide a name of the stage'],
-    },
-    email: {
-        type: String,
-        require: [true, 'Please provide email'],
-        unique: true,
-        lowercase: true,
-        validate: [validators.isEmail, 'Invalid Email'],
-    },
+const { ObjectId, Mixed } = mongoose.Schema.Types
 
-    position: {
-        type: String,
-        require: [true, 'Please provide a type of the stage'],
-    },
-    icon: {
-        type: Object,
-    },
-    cv: {
-        type: Object,
-        require: [true, 'Please provide a type of the stage'],
-    },
-    vacanciesIds: [
-        {
-            type: mongoose.Schema.ObjectId,
-            ref: 'Vacancy',
-        },
-    ],
+const candidateSchema = new mongoose.Schema({
+    firstName: { type: String, required: [true, 'Please provide name'] },
+    surName: { type: String, required: [true, 'Please provide surname'] },
+    email,
+    position: { type: String, required: [true, 'Please provide a position'] },
+    // Mixed because older records hold a plain string here
+    icon: Mixed,
+    cv: { data: String },
+    vacanciesIds: [{ type: ObjectId, ref: 'Vacancy' }],
     stages: [
         {
-            type: {
-                type: Object,
-            },
-            name: String,
+            _id: false,
             id: String,
-            file: Object,
+            name: String,
+            type: { type: String },
+            file: Mixed,
             vacancyId: String,
+            averageScore: Number,
             scores: [
                 {
-                    id: {
-                        type: String,
-                    },
-                    name: {
-                        type: String,
-                        require: [true, 'Please provide a name of the score'],
-                    },
-                    type: {
-                        type: String,
-                        require: [true, 'Please provide a type of the score'],
-                    },
-                    value: {
-                        type: Number,
-                        require: [true, 'Please provide a value of the score'],
-                    },
+                    _id: false,
+                    id: String,
+                    name: String,
+                    type: { type: String },
+                    value: { type: Number, min: 0, max: 100 },
                 },
             ],
         },
     ],
     name: String,
-    comments: [{}],
+    comments: [Mixed],
 })
 
-candidatesSchema.pre('save', function (next) {
-    this.id = this._id
-    this.name = this.firstName + ' ' + this.surName
+candidateSchema.plugin(activeOnly)
+candidateSchema.plugin(stringId)
+candidateSchema.plugin(companyScoped)
+candidateSchema.index({ companyEmail: 1, email: 1 }, { unique: true })
+candidateSchema.pre('save', function () {
+    this.name = [this.firstName, this.surName].filter(Boolean).join(' ')
     if (!this.icon?.data) this.icon = { data: 'assets/img/images.jpeg' }
-    next()
 })
 
-candidatesSchema.pre(/^find/, async function (next) {
-    this.find({ active: { $ne: false } })
-
-    next()
-})
-
-const Candidates = mongoose.model('Candidates', candidatesSchema)
-
-module.exports = Candidates
+module.exports = mongoose.model('Candidates', candidateSchema)

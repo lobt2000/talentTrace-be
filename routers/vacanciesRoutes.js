@@ -1,24 +1,18 @@
 const express = require('express')
-const vacancyController = require('../controllers/vacancyController')
-const { protect } = require('../controllers/authController')
+const vacancies = require('../controllers/vacancyController')
 
 const router = express.Router()
 
-router.get('/', protect, vacancyController.getAllVacancies)
-router.post('/', protect, vacancyController.createVacancy)
-
+router.route('/').get(vacancies.getAllVacancies).post(vacancies.createVacancy)
 router
     .route('/:id')
-    .get(protect, vacancyController.getVacancyById)
-    .patch(protect, vacancyController.updateVacancy)
-    .delete(protect, vacancyController.deleteVacancy)
-
+    .get(vacancies.getVacancyById)
+    .patch(vacancies.updateVacancy)
+    .delete(vacancies.deleteVacancy)
 router
     .route('/:id/hiring_team')
-    .patch(protect, vacancyController.updateVacancy)
-    .get(protect, vacancyController.getHiringTeam)
-router
-    .route('/:id/candidates')
-    .get(protect, vacancyController.getAllVacancyCandidates)
+    .get(vacancies.getHiringTeam)
+    .patch(vacancies.updateVacancy)
+router.get('/:id/candidates', vacancies.getAllVacancyCandidates)
 
 module.exports = router

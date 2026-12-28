@@ -1,12 +1,31 @@
 const express = require('express')
-const authController = require('../controllers/authController')
+const { rateLimit } = require('express-rate-limit')
+const auth = require('../controllers/authController')
+const { smallJson } = require('../middleware/uploads')
 
-const router = express.Router()
+const FIFTEEN_MINUTES = 15 * 60 * 1000
 
-router.post('/loginByUser', authController.login)
-router.post('/signUpCompany', authController.signUpCompany)
-router.post('/signUpManager', authController.signUpManager)
-router.post('/loginByCompany', authController.loginByCompany)
-router.patch('/updateManagerPassword', authController.updateManagerPassword)
+/** Failed attempts are limited per IP to slow down password guessing. */
+module.exports = ({ authLimit = 20 } = {}) => {
+    const limiter = rateLimit({
+        windowMs: FIFTEEN_MINUTES,
+        limit: authLimit,
+        skipSuccessfulRequests: true,
+        standardHeaders: 'draft-7',
+        legacyHeaders: false,
+        message: {
+            status: 'fail',
+            message: 'Too many attempts. Please try again later',
+        },
+    })
 
-module.exports = router
+    const guard = [limiter, smallJson]
+
+    return express
+        .Router()
+        .post('/loginByUser', guard, auth.login)
+        .post('/loginByCompany', guard, auth.loginByCompany)
+        .post('/signUpCompany', guard, auth.signUpCompany)
+        .post('/signUpManager', guard, auth.signUpManager)
+        .patch('/updateManagerPassword', guard, auth.updateManagerPassword)
+}

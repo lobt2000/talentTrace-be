@@ -1,55 +1,29 @@
 const Company = require('../models/companyModel')
-const catchAsync = require('../utils/catchAsync')
-const factory = require('../utils/handlerFactory')
+const { sendData } = require('../utils/request')
+const { orNotFound } = require('../utils/tenant')
 
-// eslint-disable-next-line no-unused-vars
-exports.getCompanyNotiffications = catchAsync(async (req, res, next) => {
-    const company = await Company.findById(req.user.id)
-    const dateNotiffication = company.notiffications
-    const groupNotifficationsByDate = []
-    dateNotiffication.forEach((res) => {
-        const filterNotifficationsByDate = dateNotiffication.filter(
-            (el) => getDateTime(res.date) === getDateTime(el.date)
-        )
-        if (
-            !groupNotifficationsByDate.some(
-                (item) => getDateTime(item.date) === getDateTime(res.date)
-            )
-        ) {
-            groupNotifficationsByDate.push({
-                date: res.date,
-                notiffications: filterNotifficationsByDate,
-            })
-        }
-    })
-    factory.sendRequest(
-        res,
-        groupNotifficationsByDate.sort(
-            (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-        ),
-        200
+const dayOf = (date) => new Date(date).toISOString().slice(0, 10)
+
+/** Notifications grouped by day, newest first. */
+exports.getCompanyNotiffications = (req, res) => {
+    const groups = new Map()
+    const newestFirst = [...req.user.notiffications].sort(
+        (a, b) => b.date - a.date
     )
-})
+    for (const item of newestFirst) {
+        const day = dayOf(item.date)
+        if (!groups.has(day))
+            groups.set(day, { date: item.date, notiffications: [] })
+        groups.get(day).notiffications.push(item)
+    }
+    sendData(res, [...groups.values()])
+}
 
-// eslint-disable-next-line no-unused-vars
-exports.declineNotiffication = catchAsync(async (req, res, next) => {
-    const company = await Company.findById(req.user.id)
-    company.notiffications = company.notiffications.map((notiffication) =>
-        req.body.id == notiffication._id
-            ? { active: false, ...notiffication }
-            : notiffication
+exports.declineNotiffication = async (req, res) => {
+    const { matchedCount } = await Company.updateOne(
+        { _id: req.user._id, 'notiffications._id': String(req.body.id) },
+        { $set: { 'notiffications.$.active': false } }
     )
-
-    await company.save({ validateBeforeSave: false })
-
-    res.status(204).json({
-        status: 'success',
-        data: null,
-    })
-
-    factory.sendRequest(res, null, 204)
-})
-
-const getDateTime = (time) => {
-    return new Date(time).getTime()
+    orNotFound(matchedCount)
+    res.status(204).end()
 }

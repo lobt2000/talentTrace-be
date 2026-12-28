@@ -1,74 +1,51 @@
 const AppError = require('./appErrorClass')
 
-const handleCastErrorDB = (err) => {
-    const message = `Invalid ${err.path}: ${err.value}`
-    return new AppError(message, 400)
+/** Turns known library errors into client errors; returns others unchanged. */
+const normalise = (err) => {
+    if (err.isOperational) return err
+    if (err.name === 'CastError')
+        return new AppError(`Invalid value for ${err.path}`, 400)
+    if (err.name === 'ValidationError' && err.errors)
+        return new AppError(
+            `Invalid data: ${Object.values(err.errors)
+                .map((el) =>
+                    el.name === 'CastError'
+                        ? `Invalid value for ${el.path}`
+                        : el.message
+                )
+                .join('. ')}`,
+            400
+        )
+    if (err.code === 11000)
+        return new AppError(
+            `This ${Object.keys(err.keyPattern || {}).pop() || 'value'} is already in use`,
+            400
+        )
+    if (err.name === 'JsonWebTokenError' || err.name === 'NotBeforeError')
+        return new AppError('Invalid token. Please login again', 401)
+    if (err.name === 'TokenExpiredError')
+        return new AppError('Your token has expired. Please login again', 401)
+    if (err.name === 'MulterError')
+        return err.code === 'LIMIT_FIELD_VALUE'
+            ? new AppError('The uploaded file is too large', 413)
+            : new AppError('Invalid upload', 400)
+    if (err.type === 'entity.too.large')
+        return new AppError('The request is too large', 413)
+    if (err.type === 'entity.parse.failed')
+        return new AppError('Request body is not valid JSON', 400)
+    return err
 }
 
-const handleValidationErrorDB = (err) => {
-    const errors = Object.values(err.errors).map((el) => el.message)
-    const message = `Invalid data ${errors.join('. ')}`
-    return new AppError(message, 400)
-}
-
-const handleJWTError = () =>
-    new AppError('Invalid token. Please login again', 401)
-
-const handleJWTExpiredError = () =>
-    new AppError('Your tiken has expired. Please login again', 401)
-
-const handleDuplicateFieldsDB = (err) => {
-    const message = `Duplicate field value: ${
-        err.errmsg.match(/(["'])(\\?.)*?\1/)[0]
-    }. Please use another value!`
-    return new AppError(message, 400)
-}
-
-const sendErrorDev = (err, res) => {
-    res.status(err.statusCode).json({
-        status: err.status,
-        message: err.message,
-        stack: err.stack,
-        error: err,
-    })
-}
-// const sendErrorProd = (err, res) => {
-//   // Operational, trusted error: send message to client
-//   if (err.isOperational) {
-//     res.status(err.statusCode).json({
-//       status: err.status,
-//       message: err.message,
-//     });
-//   } else {
-//     res.status(500).json({
-//       status: 'error',
-//       message: 'Something went very wrong',
-//     });
-//   }
-// };
-
-// eslint-disable-next-line no-unused-vars
 module.exports = (err, req, res, next) => {
-    err.statusCode = err.statusCode || 500
-    err.status = err.status || 'error'
-    let errors
-    if (err.errors) {
-        errors = Object.values(err.errors).map((el) => el.name)
-    }
-    //   if (process.env.NODE_ENV === 'development') {
-    //     sendErrorDev(err, res);
-    //   } else if (process.env.NODE_ENV === 'production') {
-    let error = { ...err }
+    if (res.headersSent) return next(err)
 
-    if (error.name === 'CastError') error = handleCastErrorDB(err)
+    const error = normalise(err)
+    const statusCode = error.isOperational ? error.statusCode : 500
+    if (statusCode >= 500) console.error(err)
 
-    if (error.code === 11000) error = handleDuplicateFieldsDB(err)
-    if (errors && errors.includes('ValidatorError'))
-        error = handleValidationErrorDB(error)
-
-    if (error.name === 'JsonWebTokenError') error = handleJWTError()
-    if (error.name === 'TokenExpiredError') error = handleJWTExpiredError()
-
-    sendErrorDev(error, res)
-    //   }
+    res.status(statusCode).json({
+        status: statusCode < 500 ? 'fail' : 'error',
+        message: error.isOperational ? error.message : 'Something went wrong',
+        ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
+    })
 }

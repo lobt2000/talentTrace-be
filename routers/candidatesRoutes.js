@@ -1,27 +1,18 @@
 const express = require('express')
-const candidateController = require('../controllers/candidateController')
-const { protect } = require('../controllers/authController')
-const multer = require('multer')
-const storage = multer.memoryStorage()
-const upload = multer({
-    storage: storage,
-    limits: { fieldSize: 25 * 10024 * 1024 },
-})
+const candidates = require('../controllers/candidateController')
+const { multipartFields } = require('../middleware/uploads')
 
 const router = express.Router()
 
-router.get('/', protect, candidateController.getAllCandidates)
-router.patch('/', protect, candidateController.updateAllCandidates)
-router.post('/', upload.any(), candidateController.createCandidate)
-
+router
+    .route('/')
+    .get(candidates.getAllCandidates)
+    .post(multipartFields, candidates.createCandidate)
+    .patch(candidates.updateAllCandidates)
 router
     .route('/:id')
-    .get(protect, candidateController.getCandidateById)
-    .patch(
-        upload.any(),
-        candidateController.restrictToManager,
-        candidateController.updateCandidate
-    )
-    .delete(protect, candidateController.deleteCandidate)
+    .get(candidates.getCandidateById)
+    .patch(multipartFields, candidates.updateCandidate)
+    .delete(candidates.deleteCandidate)
 
 module.exports = router

@@ -1,18 +1,15 @@
 const express = require('express')
-const optionController = require('../controllers/optionsController')
-const { protect } = require('../controllers/authController')
+const optionsController = require('../controllers/optionsController')
+const { ScoreOptions, StageOptions } = require('../models/optionModels')
 
 const router = express.Router()
 
-router
-    .get('/score', protect, optionController.getAllScoreOptions)
-    .post('/score', protect, optionController.createScoreOption)
+const mount = (path, options) => {
+    router.route(path).get(options.getAll).post(options.create)
+    router.delete(`${path}/:id`, options.remove)
+}
 
-router
-    .get('/stage', protect, optionController.getAllStageOptions)
-    .post('/stage', protect, optionController.createStageOption)
-
-router.route('/score/:id').delete(protect, optionController.deleteScoreOption)
-router.route('/stage/:id').delete(protect, optionController.deleteScoreOption)
+mount('/score', optionsController(ScoreOptions, 'scoreOptions'))
+mount('/stage', optionsController(StageOptions, 'stageOptions'))
 
 module.exports = router

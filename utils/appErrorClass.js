@@ -1,11 +1,11 @@
+/** An expected error whose message is safe to show to the client. */
 class AppError extends Error {
     constructor(message, statusCode) {
         super(message)
         this.statusCode = statusCode
-        this.status = `${statusCode}`.startsWith('4') ? 'fail' : 'error'
+        this.status = statusCode < 500 ? 'fail' : 'error'
         this.isOperational = true
-
-        Error.captureStackTrace(this, this.constractor)
+        Error.captureStackTrace(this, this.constructor)
     }
 }
 

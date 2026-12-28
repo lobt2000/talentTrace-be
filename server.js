@@ -1,35 +1,31 @@
-const mongoose = require('mongoose')
 const dotenv = require('dotenv')
-const app = require('./app')
+const mongoose = require('mongoose')
+const createApp = require('./app')
+const { assertConfig, databaseUrl } = require('./utils/config')
 
-process.on('uncaughtException', () => {
-    // from express error
+dotenv.config({ path: './config.env', quiet: true })
+
+const start = async () => {
+    assertConfig()
+    await mongoose.connect(databaseUrl())
+    console.log('DB connection successful')
+
+    const port = Number(process.env.PORT) || 3000
+    const app = createApp({ trustProxy: Number(process.env.TRUST_PROXY) || 0 })
+    const server = app.listen(port, process.env.HOST || undefined, (err) => {
+        if (err) return fail(err)
+        console.log(`App running on port ${port}`)
+    })
+
+    const stop = () =>
+        server.close(() => mongoose.disconnect().then(() => process.exit(0)))
+    process.on('SIGTERM', stop)
+    process.on('SIGINT', stop)
+}
+
+const fail = (err) => {
+    console.error(err.message)
     process.exit(1)
-})
+}
 
-dotenv.config({ path: './config.env' })
-
-const DB = process.env.DATABASE.replace(
-    '<password>',
-    process.env.DATABASE_PASSWORD
-)
-
-mongoose
-    .connect(DB)
-    // eslint-disable-next-line no-console
-    .then(() => console.log('DB connection successful'))
-    // eslint-disable-next-line no-console
-    .catch((err) => console.log(err))
-
-const port = process.env.PORT || 3000
-const server = app.listen(port, () => {
-    // eslint-disable-next-line no-console
-    console.log('App running')
-})
-
-process.on('unhandledRejection', (err) => {
-    // from mongoDb
-    // eslint-disable-next-line no-console
-    console.log(err.name, err.message)
-    server.close(() => process.exit(1))
-})
+start().catch(fail)

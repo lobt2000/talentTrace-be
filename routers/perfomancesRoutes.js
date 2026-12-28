@@ -1,26 +1,18 @@
 const express = require('express')
-const { protect } = require('../controllers/authController')
-const perfomancesController = require('../controllers/perfomanceController')
-const multer = require('multer')
-const storage = multer.memoryStorage()
-const upload = multer({
-    storage: storage,
-    limits: { fieldSize: 25 * 10024 * 1024 },
-})
-const router = express.Router({ mergeParams: true })
+const perfomances = require('../controllers/perfomanceController')
+const { multipartFields } = require('../middleware/uploads')
 
-router.get('/', protect, perfomancesController.getAllEmployeePerfomance)
-router.post('/', protect, perfomancesController.createEmployeePerfomance)
+const router = express.Router()
 
-router
-    .route('/:id')
-    .get(protect, perfomancesController.getPerfomance)
-    //     .patch(protect, perfomancesController.updateEmployee)
-    .delete(protect, perfomancesController.deletePerfomance)
-
+// Registered before "/:id" so that "files" isn't taken for an id
 router
     .route('/files')
-    .get()
-    .post(upload.any(), perfomancesController.uploadPerfomanceFile)
+    .get(perfomances.getPerfomanceFile)
+    .post(multipartFields, perfomances.uploadPerfomanceFile)
+    .patch(multipartFields, perfomances.updatePerfomanceFile)
+router
+    .route('/:id')
+    .get(perfomances.getPerfomance)
+    .patch(perfomances.updatePerfomance)
 
 module.exports = router

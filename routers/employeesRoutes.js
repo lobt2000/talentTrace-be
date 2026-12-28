@@ -1,19 +1,29 @@
 const express = require('express')
-const employeesController = require('../controllers/employeeController')
-const perfomanceRouter = require('./perfomancesRoutes')
-const { protect } = require('../controllers/authController')
+const employees = require('../controllers/employeeController')
+const perfomances = require('../controllers/perfomanceController')
+const { restrictTo } = require('../middleware/auth')
 
+const companyOnly = restrictTo('company')
 const router = express.Router()
 
-router.get('/', protect, employeesController.getAllEmployees)
-router.post('/', protect, employeesController.createEmployee)
-
-router.use('/:employeeId/perfomances', perfomanceRouter)
-
+router
+    .route('/')
+    .get(employees.getAllEmployees)
+    .post(companyOnly, employees.createEmployee)
 router
     .route('/:id')
-    .get(protect, employeesController.getEmployeeById)
-    .patch(protect, employeesController.updateEmployee)
-    .delete(protect, employeesController.deleteEmployee)
+    .get(employees.getEmployeeById)
+    .patch(employees.updateEmployee)
+    .delete(companyOnly, employees.deleteEmployee)
+
+router
+    .route('/:employeeId/perfomances')
+    .get(perfomances.getAllEmployeePerfomance)
+    .post(perfomances.createEmployeePerfomance)
+router
+    .route('/:employeeId/perfomances/:id')
+    .get(perfomances.getPerfomance)
+    .patch(perfomances.updatePerfomance)
+    .delete(perfomances.deletePerfomance)
 
 module.exports = router

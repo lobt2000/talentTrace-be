@@ -1,38 +1,33 @@
-const ScoreOptions = require('../models/scoreOptionsModel')
-const StageOptions = require('../models/stageOptionsModel')
-const catchAsync = require('../utils/catchAsync')
-const factory = require('../utils/handlerFactory')
+const { sendData, requireStrings } = require('../utils/request')
+const { companyOf, scope, orNotFound } = require('../utils/tenant')
 
-// eslint-disable-next-line no-unused-vars
-exports.getAllScoreOptions = catchAsync(async (req, res, next) => {
-    const scoreOptions = await ScoreOptions.find({})
-    factory.sendRequest(res, scoreOptions, 200)
+/** Handlers for one kind of option; `key` names it in the create response. */
+module.exports = (Model, key) => ({
+    // `null` also matches built-in options, which have no company
+    getAll: async (req, res) =>
+        sendData(
+            res,
+            await Model.find({
+                companyEmail: { $in: [companyOf(req.user), null] },
+            })
+        ),
+
+    create: async (req, res) => {
+        const option = await Model.create({
+            ...requireStrings(
+                req.body,
+                ['name', 'type'],
+                'Please provide a name and a type'
+            ),
+            companyEmail: companyOf(req.user),
+        })
+        sendData(res, { [key]: option }, 201)
+    },
+
+    remove: async (req, res) => {
+        orNotFound(
+            await Model.findOneAndDelete(scope(req, { _id: req.params.id }))
+        )
+        res.status(204).end()
+    },
 })
-
-// eslint-disable-next-line no-unused-vars
-exports.createScoreOption = catchAsync(async (req, res, next) => {
-    const scoreOptions = await ScoreOptions.create({
-        ...req.body,
-    })
-
-    factory.sendRequest(res, { scoreOptions }, 201)
-})
-
-exports.deleteScoreOption = factory.deleteOne(ScoreOptions)
-
-// eslint-disable-next-line no-unused-vars
-exports.getAllStageOptions = catchAsync(async (req, res, next) => {
-    const stageOptions = await StageOptions.find({})
-    factory.sendRequest(res, stageOptions, 200)
-})
-
-// eslint-disable-next-line no-unused-vars
-exports.createStageOption = catchAsync(async (req, res, next) => {
-    const stageOptions = await StageOptions.create({
-        ...req.body,
-    })
-
-    factory.sendRequest(res, { stageOptions }, 201)
-})
-
-exports.deleteStageOption = factory.deleteOne(StageOptions)

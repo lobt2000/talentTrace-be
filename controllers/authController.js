@@ -1,211 +1,137 @@
-const { promisify } = require('util')
 const jwt = require('jsonwebtoken')
 const AppError = require('../utils/appErrorClass')
-const catchAsync = require('../utils/catchAsync')
-const factory = require('../utils/handlerFactory')
+const { sendData, requireStrings } = require('../utils/request')
+const { isPending, PENDING } = require('../middleware/auth')
 const User = require('../models/userModel')
 const Company = require('../models/companyModel')
-const notifficationConst = require('../constants/notiffications.contant')
+const {
+    notifyType: [ACCEPTION_REQUEST],
+    notifyText,
+} = require('../constants/notiffications.contant')
 
-const signToken = (id) =>
-    jwt.sign({ id: id }, process.env.JWT_SECRET, {
-        expiresIn: process.env.JWT_EXPIRES_IN,
+const PLACEHOLDER_NAME = 'Please change me'
+const CREDENTIALS_MESSAGE = 'Please provide valid email and password'
+
+const sendToken = (user, statusCode, res) => {
+    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
+        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     })
-
-const createAndSendToken = (user, statusCode, res) => {
-    const token = signToken(user._id)
-
-    const cookieObj = {
-        expires: new Date(
-            Date.now() - process.env.JWT_COOKIE_EXPIRES_IN * 24 * 60 * 60 * 1000
-        ),
-        httpOnly: true,
-    }
-
-    res.cookie('jwt', token, cookieObj)
-
-    user.password = undefined
-
     res.status(statusCode).json({
         status: 'success',
         access_token: token,
-        expires_at: cookieObj.expires,
+        expires_at: new Date(jwt.decode(token).exp * 1000),
         token_type: 'Bearer',
     })
 }
 
-// eslint-disable-next-line no-unused-vars
-exports.signUpCompany = catchAsync(async (req, res, next) => {
-    const newUser = await Company.create({
-        email: req.body.email,
-        password: req.body.password,
-        confirmPassword: req.body.confirmPassword,
-        passwordChangedAt: req.body.passwordChangedAt,
-    })
+const verifyCredentials = async (Model, { email, password }) => {
+    const user = await Model.findOne({ email: email.toLowerCase() }).select(
+        '+password'
+    )
+    if (!user || !(await user.correctPassword(password)))
+        throw new AppError('Incorrect email or password', 401)
+    return user
+}
 
-    createAndSendToken(newUser, 201, res)
-})
+exports.getCurrentUser = (req, res) => sendData(res, req.user)
 
-// eslint-disable-next-line no-unused-vars
-exports.signUpManager = catchAsync(async (req, res, next) => {
-    const newUser = await User.create({
-        email: req.body.email,
-        companyEmail: req.body.companyEmail,
-        password: req.body.password,
-        confirmPassword: req.body.confirmPassword,
-        passwordChangedAt: req.body.passwordChangedAt,
-        firstName: 'Please change me',
-        surName: 'Please change me',
-        workEmail: req.body.email,
-        status: {
-            id: 1,
-            name: 'Pending',
-        },
-    })
+exports.signUpCompany = async (req, res) => {
+    const body = requireStrings(
+        req.body,
+        ['email', 'password', 'confirmPassword'],
+        CREDENTIALS_MESSAGE
+    )
+    sendToken(await Company.create(body), 201, res)
+}
 
-    const companyUser = await Company.findOne({ email: req.body.companyEmail })
-
-    if (!companyUser) {
-        return next(
-            new AppError(
-                'Company user not found, please provide correct email',
-                404
-            )
-        )
-    }
-
-    const notiffication = companyUser.notiffications.find(
-        (el) =>
-            el.from === newUser.email &&
-            el.notifyType === notifficationConst.notifyType[0] &&
-            el.active === true
+exports.signUpManager = async (req, res) => {
+    const body = requireStrings(
+        req.body,
+        ['email', 'companyEmail', 'password', 'confirmPassword'],
+        'Please provide email, company email and password'
     )
 
-    if (notiffication) {
-        return next(
-            new AppError(
-                'You have already send request, please wait reply',
-                404
-            )
-        )
-    }
-
-    companyUser.notiffications.push({
-        from: newUser.email,
-        notifyType: notifficationConst.notifyType[0],
-        notifyText: notifficationConst.notifyText.acceptionRequest,
-        active: true,
-        date: new Date().toLocaleString('en-US', {
-            year: 'numeric',
-            month: '2-digit',
-            day: '2-digit',
-        }),
-        managerId: newUser._id,
+    // Checked first so that a typo doesn't leave an unusable account behind
+    const company = await Company.findOne({
+        email: body.companyEmail.toLowerCase(),
     })
-
-    await companyUser.save({ validateBeforeSave: false })
-
-    factory.sendRequest(res, newUser, 201)
-})
-
-exports.loginByCompany = catchAsync(async (req, res, next) => {
-    const { email, password } = req.body
-    if (!email || !password) {
-        return next(
-            new AppError('Please provide valid email and password', 400)
+    if (!company)
+        throw new AppError(
+            'Company user not found, please provide correct email',
+            404
         )
-    }
 
-    const user = await Company.findOne({ email }).select('+password')
-
-    if (!user || !(await user.correctPassword(password, user.password))) {
-        return next(new AppError('Incorrect email or password', 401))
-    }
-
-    createAndSendToken(user, 200, res)
-})
-
-exports.login = catchAsync(async (req, res, next) => {
-    const { email, password } = req.body
-    if (!email || !password) {
-        return next(
-            new AppError('Please provide valid email and password', 400)
-        )
-    }
-
-    const user = await User.findOne({ email }).select('+password')
-
-    if (!user || !(await user.correctPassword(password, user.password))) {
-        return next(new AppError('Incorrect email or password', 401))
-    }
-
-    if (user.companyEmail !== req.body.companyEmail) {
-        return next(new AppError('Incorrect compamy email', 401))
-    }
-    createAndSendToken(user, 200, res)
-})
-
-exports.protect = catchAsync(async (req, res, next) => {
-    let token
-    const authHeaders = req.headers.authorization
-    if (authHeaders && authHeaders.includes('Bearer')) {
-        token = authHeaders.split(' ')[1]
-    }
-
-    if (!token) {
-        return next(
-            new AppError(
-                'You are not logged in! Please log in to get access',
-                401
-            )
-        )
-    }
-
-    const decodedToken = await promisify(jwt.verify)(
-        token,
-        process.env.JWT_SECRET
-    )
-
-    const user = await User.findById(decodedToken.id)
-    const company = await Company.findById(decodedToken.id)
-    const generalUser = user || company
-    if (!generalUser) {
-        return next(
-            new AppError(
-                'The user belonging to the token is no exist anymore',
-                401
-            )
-        )
-    }
-
-    req.user = generalUser
-    next()
-})
-
-exports.restrictTo =
-    (...roles) =>
-    (req, res, next) => {
-        if (!roles.includes(req.user.role)) {
-            return next(
-                new AppError(
-                    'You dont have permission to perform this action',
-                    403
-                )
-            )
+    const manager = await User.create({
+        ...body,
+        workEmail: body.email,
+        firstName: PLACEHOLDER_NAME,
+        surName: PLACEHOLDER_NAME,
+        status: { id: 1, name: PENDING },
+    })
+    await Company.updateOne(
+        { _id: company._id },
+        {
+            $push: {
+                notiffications: {
+                    from: manager.email,
+                    notifyType: ACCEPTION_REQUEST,
+                    notifyText: notifyText.acceptionRequest,
+                    date: new Date(),
+                    managerId: manager.id,
+                },
+            },
         }
-        next()
-    }
+    )
 
-exports.updateManagerPassword = catchAsync(async (req, res, next) => {
-    const user = await User.findById(req.body.id).select('+password')
+    sendData(res, { id: manager.id, email: manager.email }, 201)
+}
 
-    if (!user) {
-        return next(new AppError('User not found', 401))
-    }
+exports.loginByCompany = async (req, res) => {
+    const body = requireStrings(
+        req.body,
+        ['email', 'password'],
+        CREDENTIALS_MESSAGE
+    )
+    sendToken(await verifyCredentials(Company, body), 200, res)
+}
 
-    user.password = req.body.password
-    user.confirmPassword = req.body.confirmPassword
+exports.login = async (req, res) => {
+    const body = requireStrings(
+        req.body,
+        ['email', 'password', 'companyEmail'],
+        'Please provide email, company email and password'
+    )
+    const user = await verifyCredentials(User, body)
 
+    if (user.companyEmail !== body.companyEmail.toLowerCase())
+        throw new AppError('Incorrect company email', 401)
+    if (isPending(user))
+        throw new AppError('Your company has not accepted you yet', 403)
+
+    sendToken(user, 200, res)
+}
+
+/** Redeems the one-time link a company sends to its manager. */
+exports.updateManagerPassword = async (req, res) => {
+    const body = requireStrings(
+        req.body,
+        ['id', 'token', 'password', 'confirmPassword'],
+        'The invite link is incomplete'
+    )
+    const user = await User.findById(body.id).select(
+        '+password +inviteTokenHash +inviteExpiresAt'
+    )
+    if (!user?.acceptsInvite(body.token))
+        throw new AppError('The invite link is invalid or has expired', 401)
+    if (isPending(user))
+        throw new AppError('Your company has not accepted you yet', 403)
+
+    user.set({
+        password: body.password,
+        confirmPassword: body.confirmPassword,
+        inviteTokenHash: undefined,
+        inviteExpiresAt: undefined,
+    })
     await user.save()
-    createAndSendToken(user, 200, res)
-})
+    sendToken(user, 200, res)
+}

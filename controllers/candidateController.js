@@ -1,144 +1,122 @@
-const Candidates = require('../models/candidateModel')
+const Candidate = require('../models/candidateModel')
+const Vacancy = require('../models/vacancyModel')
 const AppError = require('../utils/appErrorClass')
-const catchAsync = require('../utils/catchAsync')
-const factory = require('../utils/handlerFactory')
+const { sendData, pick, parseJsonField, toIds } = require('../utils/request')
+const { companyOf, scope, orNotFound, assertOwned } = require('../utils/tenant')
+const { findEditableVacancy } = require('./vacancyController')
 
-// eslint-disable-next-line no-unused-vars
-exports.getAllCandidates = catchAsync(async (req, res, next) => {
-    const candidates = await Candidates.find(
-        {},
-        { stages: { $slice: 1 } }
-    ).select({
-        name: 1,
-        id: 1,
-        stages: { name: 1, scores: 1 },
-        vacanciesIds: 1,
-        position: 1,
-        icon: 1,
+const EDITABLE_KEYS = ['firstName', 'surName', 'email', 'position']
+
+const profileFrom = (body) => {
+    const candidate = parseJsonField(body?.candidate, 'candidate')
+    const icon = candidate.icon?.data ?? candidate.icon
+    return {
+        stages: candidate.stages,
+        profile: {
+            ...pick(candidate, EDITABLE_KEYS),
+            ...(typeof icon === 'string' && icon && { icon: { data: icon } }),
+            ...(typeof body.data === 'string' && { cv: { data: body.data } }),
+        },
+    }
+}
+
+/**
+ * Interview stages belong to a vacancy, so a manager can only change the ones
+ * of vacancies they are on. Everybody else's stages are kept as they are.
+ */
+const mergeStages = async (req, candidate, incoming) => {
+    if (!Array.isArray(incoming)) throw new AppError('Invalid stages', 400)
+    const own = (
+        await Vacancy.find(
+            scope(req, {
+                _id: { $in: candidate.vacanciesIds },
+                managers: req.user._id,
+            })
+        ).select('_id')
+    ).map((el) => String(el._id))
+    if (!own.length) throw new AppError('You are not in the hiring team', 403)
+
+    const isOwn = (stage) => !stage.vacancyId || own.includes(stage.vacancyId)
+    return [
+        ...candidate.stages.filter((stage) => !isOwn(stage)),
+        ...incoming.filter(isOwn),
+    ]
+}
+
+/** Cards only show the first stage; files stay out of the list. */
+exports.getAllCandidates = async (req, res) => {
+    const candidates = await Candidate.find(scope(req)).select(
+        'name id vacanciesIds position icon stages.name stages.scores stages.averageScore'
+    )
+    sendData(
+        res,
+        candidates.map((el) => ({
+            ...el.toObject(),
+            stages: el.stages.slice(0, 1),
+        }))
+    )
+}
+
+/** Attaches a list of candidates to a newly created vacancy. */
+exports.updateAllCandidates = async (req, res) => {
+    const vacancy = await findEditableVacancy(req, String(req.body.vacancyId))
+    const ids = await assertOwned(Candidate, toIds(req.body.candidates), req)
+    await Vacancy.updateOne(
+        { _id: vacancy._id },
+        { $addToSet: { candidates: { $each: ids } } }
+    )
+    await Candidate.updateMany(
+        { _id: { $in: ids } },
+        { $addToSet: { vacanciesIds: vacancy._id } }
+    )
+    sendData(res, {})
+}
+
+exports.createCandidate = async (req, res) => {
+    const { profile } = profileFrom(req.body)
+    const candidate = await Candidate.create({
+        ...profile,
+        companyEmail: companyOf(req.user),
     })
-    factory.sendRequest(res, candidates, 200)
-})
+    sendData(res, { id: candidate.id }, 201)
+}
 
-// eslint-disable-next-line no-unused-vars
-exports.updateAllCandidates = catchAsync(async (req, res, next) => {
-    req.body.candidates.forEach(async (el) => {
-        if (el) {
-            const candidates = await Candidates.findById(el.id)
-            candidates.vacanciesIds.push(req.params.id)
-            await candidates.save({ validateBeforeSave: false })
-        }
+exports.getCandidateById = async (req, res) => {
+    const onlyStages = req.query.type === 'stages'
+    const candidate = await Candidate.findOne(
+        scope(req, { _id: req.params.id })
+    )
+        .select(onlyStages ? 'stages' : '-stages')
+        .populate(
+            onlyStages
+                ? []
+                : {
+                      path: 'vacanciesIds',
+                      select: 'name id managers',
+                      populate: { path: 'managers', select: 'name id' },
+                  }
+        )
+    sendData(res, orNotFound(candidate))
+}
+
+exports.updateCandidate = async (req, res) => {
+    const candidate = orNotFound(
+        await Candidate.findOne(scope(req, { _id: req.params.id }))
+    )
+    const { profile, stages } = profileFrom(req.body)
+    candidate.set(profile)
+    if (stages) candidate.stages = await mergeStages(req, candidate, stages)
+    await candidate.save()
+    sendData(res, { id: candidate.id })
+}
+
+exports.deleteCandidate = async (req, res) => {
+    const candidate = orNotFound(
+        await Candidate.findOne(scope(req, { _id: req.params.id }))
+    )
+    await Vacancy.updateMany(scope(req), {
+        $pull: { candidates: candidate._id },
     })
-
-    factory.sendRequest(res, {}, 200)
-})
-
-// eslint-disable-next-line no-unused-vars
-exports.createCandidate = catchAsync(async (req, res, next) => {
-    const cand = JSON.parse(req.body.candidate)
-    const file = {
-        ...cand.cv,
-        data: req.body.data,
-    }
-    const candidate = await Candidates.create({
-        ...cand,
-        cv: file,
-        vacanciesIds: [],
-    })
-    factory.sendRequest(res, { id: candidate.id }, 201)
-})
-
-exports.deleteCandidate = factory.deleteOne(Candidates)
-
-exports.getCandidateById = catchAsync(async (req, res, next) => {
-    let query
-    if (req.query) {
-        query = {
-            stages: Number(req.query.type === 'stages'),
-        }
-    }
-    const candidate = await Candidates.findById(req.params.id)
-        .select(query)
-        .populate({
-            path: 'vacanciesIds',
-            select: {
-                name: 1,
-                id: 1,
-            },
-        })
-
-    if (!candidate) {
-        return next(new AppError('No document found with that ID', 404))
-    }
-
-    factory.sendRequest(res, candidate, 200)
-})
-
-exports.updateCandidate = catchAsync(async (req, res, next) => {
-    const cand =
-        typeof req.body.candidate !== 'string'
-            ? req.body.candidate
-            : JSON.parse(req.body.candidate)
-    const file = {
-        ...cand.cv,
-        data: req.body.data,
-    }
-    const body = {
-        ...cand,
-        ...(req.body.data && { cv: file }),
-    }
-    const candidate = await Candidates.findByIdAndUpdate(req.params.id, body, {
-        new: true,
-        runValidators: true,
-    })
-
-    if (!candidate) {
-        return next(new AppError('No document found with that ID', 404))
-    }
-
-    factory.sendRequest(res, { id: candidate.id }, 200)
-})
-
-exports.restrictToManager = catchAsync(async (req, res, next) => {
-    // if (req.query.type !== 'form') {
-    //     const candidates = await Candidates.findById(req.params.id).populate({
-    //         path: 'vacanciesIds',
-    //         select: {
-    //             name: 1,
-    //             id: 1,
-    //         },
-    //     })
-
-    //     if (!req.body.vacancyId) {
-    //         return next(
-    //             new AppError(
-    //                 'You dont have permission to perform this action0',
-    //                 403
-    //             )
-    //         )
-    //     }
-
-    //     const vacancy = candidates.vacanciesIds.find(
-    //         (el) => el.id === req.body.vacancyId
-    //     )
-
-    //     if (!vacancy) {
-    //         return next(
-    //             new AppError(
-    //                 'You dont have permission to perform this action1',
-    //                 403
-    //             )
-    //         )
-    //     }
-
-    //     if (vacancy.managers.some((el) => el.id === req.user.id)) {
-    //         return next(
-    //             new AppError(
-    //                 'You dont have permission to perform this action2',
-    //                 403
-    //             )
-    //         )
-    //     }
-    // }
-    // console.log(req.body, req.params, req.query)
-    next()
-})
+    await candidate.deleteOne()
+    res.status(204).end()
+}

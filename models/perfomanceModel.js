@@ -1,31 +1,26 @@
 const mongoose = require('mongoose')
+const { stringId } = require('./plugins')
+
+const { Mixed } = mongoose.Schema.Types
 
 const perfomanceSchema = new mongoose.Schema({
-    id: {
-        type: String,
-    },
+    name: { type: String, required: [true, 'Please provide a title'] },
     feedbacks: [
         {
+            _id: false,
             id: Number,
-            scores: [],
-            file: {
-                id: String,
-            },
             name: String,
+            type: { type: String },
+            // The three feedback forms each store their own score shape
+            scores: [Mixed],
+            textFeedback: String,
             averageLevel: String,
-            type: {
-                type: String,
-            },
+            file: { id: String },
         },
     ],
     createdBy: String,
 })
 
-perfomanceSchema.pre('save', function (next) {
-    this.id = this._id
-    next()
-})
+perfomanceSchema.plugin(stringId)
 
-const Perfomances = mongoose.model('Perfomance', perfomanceSchema)
-
-module.exports = Perfomances
+module.exports = mongoose.model('Perfomance', perfomanceSchema)

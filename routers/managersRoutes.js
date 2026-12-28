@@ -1,16 +1,19 @@
 const express = require('express')
-const usersController = require('../controllers/usersController')
-const { protect } = require('../controllers/authController')
+const managers = require('../controllers/managerController')
+const { restrictTo } = require('../middleware/auth')
 
+const companyOnly = restrictTo('company')
 const router = express.Router()
 
-router.get('/', protect, usersController.getAllManagers)
-router.post('/', protect, usersController.createManager)
-
+router
+    .route('/')
+    .get(managers.getAllManagers)
+    .post(companyOnly, managers.createManager)
 router
     .route('/:id')
-    .get(protect, usersController.getManagerById)
-    .patch(protect, usersController.updateManager)
-    .delete(protect, usersController.deleteManager)
+    .get(managers.getManagerById)
+    .patch(companyOnly, managers.updateManager)
+    .delete(companyOnly, managers.deleteManager)
+router.post('/:id/invite', companyOnly, managers.createInvite)
 
 module.exports = router
